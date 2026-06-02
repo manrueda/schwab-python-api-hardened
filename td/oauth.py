@@ -8,8 +8,8 @@ from flask import url_for
 from flask import session
 from flask import render_template
 
-from flask.json import jsonify
 from td.app.auth import FlaskTDAuth
+from td.security import SecurityError
 from configparser import ConfigParser
 
 # Define the templates folder.
@@ -56,24 +56,24 @@ def callback():
     in the redirect URL. We will use that to obtain an access token.
     """
 
-    # Grab the Refresh and Access Token.
-    token_dict = app.config['auth_client'].grab_access_token_and_refresh_token(url=request.url)
+    if request.args.get('state') != session.get('oauth_state'):
+        raise SecurityError("OAuth state did not match the expected value.")
 
-    # Store it in the Session.
-    session['oauth_token'] = token_dict
+    # Persist tokens through the auth client. Do not expose them in responses or Flask session.
+    app.config['auth_client'].grab_access_token_and_refresh_token(url=request.url)
 
     if app.config['call_close']:
         return redirect(url_for('shutdown'))
 
-    return jsonify(token_dict)
+    return "Authentication complete. You can close this browser window."
 
 @app.route("/login/refresh", methods=["GET"])
 def refresh():
 
     # Grab the Refresh Token.
-    refresh_token_dict = app.config['auth_client'].grab_refresh_token()
+    app.config['auth_client'].grab_refresh_token()
 
-    return jsonify(refresh_token_dict)
+    return "Token refresh complete."
 
 def shutdown_server():
     func = request.environ.get('werkzeug.server.shutdown')
@@ -98,7 +98,7 @@ def run(flask_client: FlaskTDAuth, close_after: bool = False):
         ssl_context=(certs_pem, certs_key),
         host='localhost',
         port=5000,
-        debug=True
+        debug=False
     )
 
 
@@ -127,7 +127,7 @@ if __name__ == "__main__":
         ssl_context=('td/certs/cert.pem', 'td/certs/key.pem'),
         host='localhost',
         port=5000,
-        debug=True
+        debug=False
     )
 
     # flask_td_app = FlaskAppTD(app_key=app_key, redirect_uri=redirect_uri, credentials_file=credentials)

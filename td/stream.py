@@ -15,6 +15,8 @@ import websockets.client
 from td.enums import CSV_FIELD_KEYS
 from td.enums import CSV_FIELD_KEYS_LEVEL_2
 from td.enums import STREAM_FIELD_IDS
+from td.security import redact_sensitive
+from td.security import validate_websocket_url
 
 
 class TDStreamerClient():
@@ -26,7 +28,7 @@ class TDStreamerClient():
         handles messages, and streams data back to the user.
     """
 
-    def __init__(self, websocket_url: str, user_principal_data: dict, credentials: dict) -> None:
+    def __init__(self, websocket_url: str, user_principal_data: dict, credentials: dict, debug: bool = False) -> None:
         """Initalizes the Streaming Client.
 
         Initalizes the Client Object and defines different components that will be needed to
@@ -56,9 +58,10 @@ class TDStreamerClient():
 
         """
 
-        self.websocket_url = websocket_url
+        self.websocket_url = validate_websocket_url(websocket_url)
         self.credentials = credentials
         self.user_principal_data = user_principal_data
+        self.debug = debug
         self.connection: websockets.WebSocketClientProtocol = None
         self.file_stream_level_1: io.TextIOWrapper = None
         self.file_stream_level_2: io.TextIOWrapper = None
@@ -465,7 +468,6 @@ class TDStreamerClient():
                 }
             ]
         }
-        print(login_request)
         return json.dumps(login_request)
 
     def _build_data_request(self) -> str:
@@ -585,7 +587,8 @@ class TDStreamerClient():
         # Stop the loop.
         if self.loop.is_running():
             self.loop.call_soon_threadsafe(self.loop.stop())
-            print(message)
+            if self.debug:
+                print(message)
             await asyncio.sleep(3)
 
         # # Once closed, verify it's closed.
@@ -630,7 +633,7 @@ class TDStreamerClient():
         login_request = self._build_login_request()
 
         # Create a connection.
-        self.connection = await websockets.client.connect(self.websocket_url)
+        self.connection = await websockets.client.connect(validate_websocket_url(self.websocket_url))
 
         # See if we are connected.
         is_connected = await self._check_connection()
@@ -673,10 +676,12 @@ class TDStreamerClient():
 
         # if it's open we can stream.
         if self.connection.open:
-            print('Connection established. Streaming will begin shortly.')
+            if self.debug:
+                print('Connection established. Streaming will begin shortly.')
             return True
         elif self.connection.close:
-            print('Connection was never opened and was closed.')
+            if self.debug:
+                print('Connection was never opened and was closed.')
             return False
         else:
             raise ConnectionError
@@ -722,7 +727,8 @@ class TDStreamerClient():
                     try:
                         await self._write_to_csv(data = message_decoded)
                     except:
-                        print('Could not write content to CSV file, closing stream')
+                        if self.debug:
+                            print('Could not write content to CSV file, closing stream')
                         await self.close_stream()
                         break
 
@@ -733,7 +739,7 @@ class TDStreamerClient():
                     print('='*20)
                     print('Message Received:')
                     print('-'*20)
-                    print(message_decoded)
+                    print(redact_sensitive(message_decoded))
                     print('-'*20)
                     print('')
 

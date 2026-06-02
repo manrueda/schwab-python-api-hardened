@@ -71,18 +71,24 @@ be kept secret.
 
 ## Installation
 
-The project can be found at PyPI, if you'd like to view the project please use
-this [link](https://pypi.org/project/schwab-python-api/.
+This hardened fork is intended to be installed from source with `uv`, not from
+the upstream PyPI package.
 
 ```bash
-pip install schwab-python-api
+uv sync
 ```
 
-To upgrade the library run the following command:
+Development and verification commands should also run through `uv`:
 
 ```bash
-pip install --upgrade schwab-python-api
+uv run --extra dev pytest
+uv run --extra dev bandit -c pyproject.toml -r td
+uv run --extra dev pip-audit
 ```
+
+Dependency resolution is locked in `uv.lock`. The project config sets
+`exclude-newer = "7 days ago"` so newly uploaded packages are not selected
+immediately during lockfile updates.
 
 ## Usage
 
@@ -108,7 +114,24 @@ TDSession = TDClient(
     redirect_uri='<REDIRECT_URI>',
     credentials_path='<PATH_TO_CREDENTIALS_FILE>'
 )
+```
 
+By default, this fork starts in read-only mode and blocks mutating API calls
+such as placing, modifying, or canceling orders. Opt in explicitly only when
+you intend to allow live account mutations:
+
+```python
+TDSession = TDClient(
+    app_key='<APP_KEY>',
+    app_secret='<APP_SECRET>',
+    redirect_uri='<REDIRECT_URI>',
+    credentials_path='<PATH_TO_CREDENTIALS_FILE>',
+    read_only=False
+)
+```
+
+```python
+# Continue with the configured session.
 # Login to the session
 TDSession.login()
 

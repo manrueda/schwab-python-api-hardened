@@ -1,11 +1,13 @@
 import time
 import json
 import pathlib
+import secrets
 
 from configparser import ConfigParser
 from requests_oauthlib import OAuth2Session
 from datetime import datetime
 from td.utils import StatePath
+from td.security import secure_write_json
 
 from typing import Union
 from typing import List
@@ -40,7 +42,7 @@ class FlaskTDAuth():
         # Create a new OAuth Session.
         authorization_url_ret, state = self.td_ouath_session.authorization_url(
             url=self.authorization_base_url,
-            state=""
+            state=secrets.token_urlsafe(32)
         )
 
         return (authorization_url_ret, state)
@@ -102,12 +104,7 @@ class FlaskTDAuth():
 
         if self.credentials_file.exists():
             token_dict = self.save_token(token_dict=token_dict)
-            credentials_file_path = self.credentials_file.get_file_path
-
-            # if they want to save it and have allowed for caching then load the file.
-            with open(credentials_file_path, 'w+') as json_file:
-                json.dump(obj=token_dict, fp=json_file, indent=4)
-
+            secure_write_json(file_path=pathlib.Path(self.credentials_file), payload=token_dict, indent=4)
 
 
 

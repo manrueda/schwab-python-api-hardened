@@ -8,6 +8,7 @@ import requests
 import urllib.parse
 import base64
 import portalocker
+import secrets
 
 from typing import Any
 from typing import Dict
@@ -18,6 +19,9 @@ from datetime import timedelta
 
 from td.utils import StatePath
 from td.utils import TDUtilities
+from td.security import extract_oauth_code
+from td.security import secure_write_json
+from td.security import validate_rest_url
 
 from td.orders import Order
 from td.orders import OrderLeg
@@ -54,7 +58,8 @@ class TDClient():
     """
 
     def __init__(self, app_key: str, app_secret: str, redirect_uri: str, account_number: str = None, credentials_path: str = None,
-                       auth_flow: str = 'default', _do_init: bool = True, _multiprocessing_safe = False) -> None:
+                       auth_flow: str = 'default', _do_init: bool = True, _multiprocessing_safe = False,
+                       read_only: bool = True, debug: bool = False, request_timeout: int = 30) -> None:
         """Creates a new instance of the TDClient Object.
 
         Initializes the session with default values and any user-provided overrides.The
@@ -134,6 +139,10 @@ class TDClient():
         self.app_secret = app_secret
         self.redirect_uri = redirect_uri
         self.account_number = account_number
+        self.read_only = read_only
+        self.debug = debug
+        self.request_timeout = request_timeout
+        self.oauth_state = None
         self.refresh_token_expires_in = 60 * 60 * 24 * 7
 
         self.credentials_path = pathlib.Path(credentials_path)
@@ -249,11 +258,10 @@ class TDClient():
 
         # if they want to save it and have allowed for caching then load the file.
         elif action == 'save':
-            with open(file=self.credentials_path, mode='w+') as json_file:
-                if self._multiprocessing_safe:
-                    json.dump(obj=dict(self._cached_state), fp=json_file, indent=4)
-                else:
-                    json.dump(obj=self.state, fp=json_file, indent=4)
+            if self._multiprocessing_safe:
+                secure_write_json(file_path=self.credentials_path, payload=dict(self._cached_state), indent=4)
+            else:
+                secure_write_json(file_path=self.credentials_path, payload=self.state, indent=4)
 
     def login(self) -> bool:
         """Logs the user into the TD Ameritrade API.
@@ -317,9 +325,10 @@ class TDClient():
 
         # Make the request.
         response = requests.post(
-            url="https://api.schwabapi.com/v1/oauth/token",
+            url=validate_rest_url("https://api.schwabapi.com/v1/oauth/token"),
             headers=headers,
-            data=data
+            data=data,
+            timeout=self.request_timeout
         )
 
         if response.ok:
@@ -354,9 +363,10 @@ class TDClient():
 
         # Make the request.
         response = requests.post(
-            url="https://api.schwabapi.com/v1/oauth/token",
+            url=validate_rest_url("https://api.schwabapi.com/v1/oauth/token"),
             headers={'Content-Type': 'application/x-www-form-urlencoded'},
-            data=data
+            data=data,
+            timeout=self.request_timeout
         )
 
         if response.ok:
@@ -374,14 +384,17 @@ class TDClient():
         # prepare the payload to login
         data = {
             'redirect_uri': self.redirect_uri,
-            'client_id': self.app_key
+            'client_id': self.app_key,
+            'response_type': 'code'
         }
+        self.oauth_state = secrets.token_urlsafe(32)
+        data['state'] = self.oauth_state
 
         # url encode the data.
         params = urllib.parse.urlencode(data)
 
         # build the full URL for the authentication endpoint.
-        url = "https://api.schwabapi.com/v1/oauth/authorize?" + params
+        url = validate_rest_url("https://api.schwabapi.com/v1/oauth/authorize?" + params)
 
         return url
 
@@ -421,11 +434,11 @@ class TDClient():
         {bool} -- `True` if successful, `False` otherwise.
         """
 
-        # Parse the URL
-        url_dict = urllib.parse.parse_qs(self.code)
-
-        # Grab the Code.
-        url_code = list(url_dict.values())[0][0]
+        url_code = extract_oauth_code(
+            redirect_response=code,
+            expected_redirect_uri=self.redirect_uri,
+            expected_state=self.oauth_state
+        )
 
         # Define the parameters of our access token post.
         data = {
@@ -447,9 +460,10 @@ class TDClient():
 
         # Make the request.
         response = requests.post(
-            url="https://api.schwabapi.com/v1/oauth/token",
+            url=validate_rest_url("https://api.schwabapi.com/v1/oauth/token"),
             headers=headers,
-            data=data
+            data=data,
+            timeout=self.request_timeout
         )
 
         if response.ok:
@@ -563,7 +577,8 @@ class TDClient():
                         self.state.update(dict(self._cached_state))
                         self.validate_token(already_updated_from_cache=True)
                 else:
-                    print("Grabbing new refresh token...")
+                    if self.debug:
+                        print("Grabbing new refresh token...")
                     self.grab_refresh_token()
 
             # See if we need a new Access Token.
@@ -577,7 +592,8 @@ class TDClient():
                         self.state.update(dict(self._cached_state))
                         self.validate_token(already_updated_from_cache=True)
                 else:
-                    print("Grabbing new access token...")
+                    if self.debug:
+                        print("Grabbing new access token...")
                     self.grab_access_token()
 
             return True
@@ -691,6 +707,13 @@ class TDClient():
         """
 
         url = self._api_endpoint(endpoint=endpoint, endpoint_type=endpoint_type)
+        url = validate_rest_url(url)
+
+        if self.read_only and method.upper() in {'POST', 'PUT', 'PATCH', 'DELETE'}:
+            raise PermissionError(
+                "Read-only mode blocked a mutating Schwab API request. "
+                "Construct TDClient(..., read_only=False) to enable account mutations."
+            )
 
         # Make sure the token is valid if it's not a Token API call.
         self.validate_token()
@@ -711,8 +734,9 @@ class TDClient():
         ).prepare()
 
         # Send the request.
-        response: requests.Response = request_session.send(request=request_request)
-        print(url, response)
+        response: requests.Response = request_session.send(request=request_request, timeout=self.request_timeout)
+        if self.debug:
+            print("Schwab API request: {} {} -> {}".format(method.upper(), url, response.status_code))
         request_session.close()
 
         # grab the status code
@@ -2254,8 +2278,6 @@ class TDClient():
             fields=['streamerConnectionInfo','streamerSubscriptionKeys','preferences','surrogateIds']
         )
 
-        print(userPrincipalsResponse)
-
         # Grab socket
         socket_url = userPrincipalsResponse['streamerInfo'][0]['streamerSocketUrl']
 
@@ -2268,8 +2290,7 @@ class TDClient():
         streaming_session = TDStreamerClient(
             websocket_url=socket_url,
             user_principal_data=userPrincipalsResponse,
-            credentials=credentials
+            credentials=credentials,
+            debug=self.debug
         )
-        print(streaming_session)
-
         return streaming_session

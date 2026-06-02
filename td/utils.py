@@ -10,6 +10,8 @@ from typing import List
 from typing import Union
 from typing import Optional
 
+from td.security import secure_write_json
+
 
 class StatePath(type(pathlib.Path())):
 
@@ -184,9 +186,7 @@ class StatePath(type(pathlib.Path())):
         if not self.does_directory_exist(file_path=json_settings_path):
             json_settings_path.parent.mkdir()
 
-        # write to the JSON file.
-        with open(file=json_settings_path, mode='w+') as credenitals_file:
-            json.dump(obj=state, fp=credenitals_file)
+        secure_write_json(file_path=json_settings_path, payload=state, indent=4)
 
         return json_settings_path
 
@@ -213,9 +213,7 @@ class StatePath(type(pathlib.Path())):
         if not self.does_directory_exist(file_path=json_path):
             json_path.parent.mkdir()
 
-        # write to the JSON file.
-        with open(file=json_path, mode='w+') as credenitals_file:
-            json.dump(obj=state, fp=credenitals_file)
+        secure_write_json(file_path=json_path, payload=state, indent=4)
 
         return json_path
 
